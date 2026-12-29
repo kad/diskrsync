@@ -63,6 +63,9 @@ func newCalcProgressBarListener(p *mpb.Progress, name string) *calcProgressBar {
 }
 
 func (pb *calcProgressBar) Start(size int64) {
+	if size <= 0 {
+		return // an empty bar never completes and would hang Progress.Wait
+	}
 	bufStderr.Block()
 	pb.bar = pb.p.New(size,
 		mpb.BarStyle().Rbound("|").Padding(" "),
@@ -83,6 +86,9 @@ func (pb *calcProgressBar) Start(size int64) {
 }
 
 func (pb *calcProgressBar) Update(pos int64) {
+	if pb.bar == nil {
+		return
+	}
 	now := time.Now()
 	pb.bar.EwmaSetCurrent(pos, now.Sub(pb.lastUpdate))
 	pb.lastUpdate = now
@@ -100,6 +106,9 @@ func newSyncProgressBarListener(p *mpb.Progress) *syncProgressBar {
 }
 
 func (pb *syncProgressBar) Start(size int64) {
+	if size <= 0 {
+		return // see calcProgressBar.Start
+	}
 	const name = "Sync"
 	bufStderr.Block()
 	pb.bar = pb.p.New(size,
@@ -116,7 +125,9 @@ func (pb *syncProgressBar) Start(size int64) {
 }
 
 func (pb *syncProgressBar) Update(pos int64) {
-	pb.bar.SetCurrent(pos)
+	if pb.bar != nil {
+		pb.bar.SetCurrent(pos)
+	}
 }
 
 type progressWriter struct {

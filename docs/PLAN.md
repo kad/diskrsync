@@ -11,12 +11,12 @@ All of these predate the Go 1.26 modernization. "Reproduced" means observed by r
 | 3 | Fixed (was High) | Remote paths are not quoted for the remote shell. `host:/dir/x y` writes to `/dir/x`; shell metacharacters run on the remote. | `remoteProc.Start` | space reproduced |
 | 4 | Fixed (was Medium) | Any `:` means remote, so local paths such as `/dev/disk/by-path/pci-0000:00:1f.2-ata-1` fail. | `split` | reproduced with `./a:b` |
 | 5 | Fixed (was Medium) | Remote source into a directory: `host:file dir/` builds the target `dir/host:file`, which is then parsed as remote host `dir/host`. | `doCmd` `filepath.Base` | reproduced (stand-in ssh) |
-| 6 | Medium | `--verbose` with an empty source hangs after the transfer. | progress bar with total 0 | reproduced |
-| 7 | Medium | Block device target larger than the source: the final `Truncate` should fail with `EINVAL` after all data is written. | `sync.go` `Target` | read |
+| 6 | Fixed (was Medium) | `--verbose` with an empty source hangs after the transfer. | progress bar with total 0 | reproduced |
+| 7 | Fixed (was Medium) | Block device target larger than the source: the final `Truncate` should fail with `EINVAL` after all data is written. | `sync.go` `Target` | read |
 | 8 | Fixed (was Medium) | `Target` returns success if the stream ends early during the tail. There is no check that it received the announced size. | `sync.go` `Target` tail loop | reproduced (library) |
 | 9 | Fixed (was Medium) | Target is never fsynced, so success is reported while data may only be in the page cache. | `doTarget` | read |
-| 10 | Low | With `--verbose`, `cmd.Wait` can close the stderr pipe before it is drained, losing remote error messages. | `remoteProc` | read |
-| 11 | Low | Size from the peer is not validated (negative values accepted). | `readHeader` | reproduced (library) |
+| 10 | Fixed (was Low) | With `--verbose`, `cmd.Wait` can close the stderr pipe before it is drained, losing remote error messages. | `remoteProc` | read |
+| 11 | Fixed (was Low) | Size from the peer is not validated (negative values accepted). | `readHeader` | reproduced (library) |
 | 12 | Fixed (was Low) | `--ssh-flags` splits on single spaces (double space gives an empty argument); a host starting with `-` is taken as an ssh option. | `remoteProc.Start` | read |
 
 ## Upstream issues
@@ -35,10 +35,12 @@ All of these predate the Go 1.26 modernization. "Reproduced" means observed by r
 
 ## Next steps
 
-Each fix gets a test; `diskrsync/` has none today.
+All 12 bugs, and the findings of later code reviews, are fixed on the stacked branches `fix/write-errors`,
+`fix/data-safety`, `fix/paths-cli` and `fix/misc`. `third_party/spgz` carries a patch that should go upstream to
+[dop251/spgz](https://github.com/dop251/spgz): see its `PATCHES.md`.
+The "Where" and "Evidence" columns describe the code before the fixes. Bug 9 (fsync) has no unit test,
+and bug 7 is tested on a regular file, not a real block device.
 
-1. Data safety: bugs 1, 2, 8, 9. For 1, report an EOF error when no other error explains it. For 2, close the failed side's read pipe.
-2. Path and CLI handling: bugs 3, 4, 5, 12. Treat `:` as remote only if no `/` comes before it, as rsync does. Quoting must keep `~/` working.
-3. Remaining bugs 6, 7, 10, 11, plus help text and README (#29, #26, #27, #16).
-4. `--skip-read-errors` (#20), off by default: read at explicit offsets, zero only the failed blocks, report them, exit non-zero.
-5. Optional: compare-only mode (#22), max-blocks (#10).
+1. Help text and README (#29, #26, #27, #16).
+2. `--skip-read-errors` (#20), off by default: read at explicit offsets, zero only the failed blocks, report them, exit non-zero.
+3. Optional: compare-only mode (#22), max-blocks (#10).

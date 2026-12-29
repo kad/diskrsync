@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/dop251/diskrsync"
 	"github.com/dop251/spgz"
@@ -33,6 +34,31 @@ type options struct {
 	verbose    bool
 }
 
+// deviceFile is a block or character device: its size cannot be changed.
+type deviceFile struct{ spgz.SparseFile }
+
+// CheckSize is called by diskrsync.Target before anything is written.
+func (d deviceFile) CheckSize(size int64) error {
+	pos, err := d.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	end, err := d.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	if size > end {
+		return fmt.Errorf("target device is too small: %d bytes, source has %d", end, size)
+	}
+	_, err = d.Seek(pos, io.SeekStart)
+	return err
+}
+
+// Truncate accepts a device that is larger than the source, leaving the rest as it is.
+func (d deviceFile) Truncate(size int64) error {
+	return d.CheckSize(size)
+}
+
 type proc interface {
 	Start(cmdReader io.Reader, cmdWriter io.WriteCloser, errChan chan error, calcPl, syncPl diskrsync.ProgressListener) error
 	IsLocal() bool
@@ -50,6 +76,9 @@ type remoteProc struct {
 	opts *options
 	host string
 	cmd  *exec.Cmd
+
+	stderr     *io.PipeWriter // receives the remote's stderr when it carries progress
+	stderrDone chan struct{}  // closed once all of it has been processed
 }
 
 // used to prevent output to stderr while the progress bars are active
@@ -189,17 +218,26 @@ func (p *remoteProc) Start(cmdReader io.Reader, cmdWriter io.WriteCloser, errCha
 	if calcPl == nil {
 		cmd.Stderr = os.Stderr
 	} else {
-		stderr, err := cmd.StderrPipe()
-		if err != nil {
-			return err
-		}
+		stderr, stderrWriter := io.Pipe()
+		cmd.Stderr = stderrWriter
+		// Wait reads stderr to the end, but a helper of ssh may hold it open forever
+		cmd.WaitDelay = 2 * time.Second
+		p.stderr = stderrWriter
 		args = append(args, "--calc-progress")
 		if syncPl != nil {
 			args = append(args, "--sync-progress")
 		}
 
+		p.stderrDone = make(chan struct{})
 		go func() {
+			defer close(p.stderrDone)
 			r := bufio.NewReader(stderr)
+			// whatever way the progress parsing ends, pass the rest through
+			defer func() {
+				_, _ = io.Copy(&bufStderr, r) // held back while the bars are drawn
+				// if stderr cannot be written, ssh must still not block on it
+				_, _ = io.Copy(io.Discard, r)
+			}()
 			readStart := func() (string, error) {
 				for {
 					line, err := r.ReadString('\n')
@@ -245,7 +283,6 @@ func (p *remoteProc) Start(cmdReader io.Reader, cmdWriter io.WriteCloser, errCha
 					return
 				}
 			}
-			_, _ = io.Copy(os.Stderr, r)
 		}()
 	}
 
@@ -276,7 +313,15 @@ func (p *remoteProc) IsLocal() bool {
 
 func (p *remoteProc) run(w io.WriteCloser, r io.Reader, errChan chan error) {
 	p.pipeCopy(w, r)
-	errChan <- p.cmd.Wait()
+	err := p.cmd.Wait()
+	if p.stderr != nil {
+		_ = p.stderr.Close()
+		<-p.stderrDone
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // ssh succeeded, something else kept its pipes open
+	}
+	errChan <- err
 }
 
 func doSource(p string, cmdReader io.Reader, cmdWriter io.WriteCloser, opts *options, calcPl, syncPl diskrsync.ProgressListener) error {
@@ -322,7 +367,11 @@ func doTarget(p string, cmdReader io.Reader, cmdWriter io.WriteCloser, opts *opt
 	var w spgz.SparseFile
 	useReadBuffer := false
 
-	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0666)
+	flags := os.O_RDWR
+	if mayCreate(p) {
+		flags |= os.O_CREATE
+	}
+	f, err := os.OpenFile(p, flags, 0666)
 	if err != nil {
 		return
 	}
@@ -334,7 +383,7 @@ func doTarget(p string, cmdReader io.Reader, cmdWriter io.WriteCloser, opts *opt
 	}
 
 	if info.Mode()&(os.ModeDevice|os.ModeCharDevice) != 0 {
-		w = spgz.NewSparseFileWithoutHolePunching(f)
+		w = deviceFile{spgz.NewSparseFileWithoutHolePunching(f)}
 		useReadBuffer = true
 	} else if !opts.noCompress {
 		sf, err := spgz.NewFromFileSize(f, os.O_RDWR|os.O_CREATE, diskrsync.DefTargetBlockSize)
@@ -601,4 +650,11 @@ func main() {
 		}
 	}
 
+}
+
+// mayCreate reports whether a missing target may be created. A new file under /dev is a mistyped
+// or inactive device: the backup would go to RAM.
+func mayCreate(path string) bool {
+	abs, err := filepath.Abs(path)
+	return err != nil || !strings.HasPrefix(abs, "/dev/") || strings.HasPrefix(abs, "/dev/shm/")
 }

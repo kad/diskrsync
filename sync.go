@@ -540,6 +540,9 @@ func readHeader(reader io.Reader) (size int64, err error) {
 	}
 
 	size = int64(binary.LittleEndian.Uint64(buf[len(hdrMagic):]))
+	if size < 0 {
+		err = ErrInvalidFormat
+	}
 	return
 }
 
@@ -820,6 +823,13 @@ func Target(writer spgz.SparseFile, size int64, cmdReader io.Reader, cmdWriter i
 		return
 	}
 
+	// a target that cannot grow says so before it is written to
+	if fixed, ok := writer.(interface{ CheckSize(int64) error }); ok {
+		if err = fixed.CheckSize(remoteSize); err != nil {
+			return
+		}
+	}
+
 	commonSize := min(remoteSize, size)
 
 	if commonSize > 0 {
@@ -907,6 +917,9 @@ func Target(writer spgz.SparseFile, size int64, cmdReader io.Reader, cmdWriter i
 					err = binary.Read(rd, binary.LittleEndian, &holeSize)
 					if err != nil {
 						return fmt.Errorf("target: while reading hole size: %w", err)
+					}
+					if holeSize < 0 {
+						return fmt.Errorf("target: hole size %d: %w", holeSize, ErrInvalidFormat)
 					}
 					_, err = writer.Seek(holeSize, io.SeekCurrent)
 					if err != nil {

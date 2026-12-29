@@ -183,3 +183,37 @@ func TestSSHArguments(t *testing.T) {
 		}
 	})
 }
+
+func TestVerboseEmptySource(t *testing.T) {
+	for _, dst := range []string{"dst", "h:dst"} {
+		t.Run(dst, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, "src"), "")
+			if out, err := runCLI(t, dir, fakeSSH, "--verbose", "src", dst); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+		})
+	}
+}
+
+func TestVerboseKeepsLateRemoteErrors(t *testing.T) {
+	// the message arrives after the "ssh" process has exited
+	const ssh = "#!/bin/sh\n(exec >/dev/null </dev/null; sleep 0.3; echo boom-from-remote >&2) &\nexit 1\n"
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "src"), "data")
+	out, err := runCLI(t, dir, ssh, "--verbose", "src", "h:dst")
+	if err == nil || !strings.Contains(out, "boom-from-remote") {
+		t.Fatalf("err = %v, output lacks the remote error:\n%s", err, out)
+	}
+}
+
+// A helper of ssh, such as a ProxyCommand, may keep its stderr open after ssh has exited.
+func TestVerboseStderrHeldOpen(t *testing.T) {
+	ssh := strings.Replace(fakeSSH, "\n", "\n(exec >/dev/null </dev/null; sleep 25) &\n", 1)
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "src"), "data")
+	if out, err := runCLI(t, dir, ssh, "--verbose", "src", "h:dst"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	checkFile(t, filepath.Join(dir, "dst"), "data")
+}

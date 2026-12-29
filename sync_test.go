@@ -3,6 +3,7 @@ package diskrsync
 import (
 	"bytes"
 	"crypto/sha1"
+	"encoding/binary"
 	"errors"
 	"hash"
 	"io"
@@ -873,5 +874,28 @@ func TestTargetRejectsTruncatedStream(t *testing.T) {
 	err := Target(&memSparseFile{}, 0, &in, io.Discard, false, false, nil, nil)
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("err = %v, want unexpected EOF", err)
+	}
+}
+
+func TestNegativeSizesAreRejected(t *testing.T) {
+	var in bytes.Buffer
+	if err := writeHeader(&in, -5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readHeader(&in); !errors.Is(err, ErrInvalidFormat) {
+		t.Errorf("header: err = %v, want invalid format", err)
+	}
+
+	in.Reset()
+	if err := writeHeader(&in, 10); err != nil {
+		t.Fatal(err)
+	}
+	in.WriteByte(cmdHole)
+	if err := binary.Write(&in, binary.LittleEndian, int64(-5)); err != nil {
+		t.Fatal(err)
+	}
+	err := Target(&memSparseFile{}, 0, &in, io.Discard, false, false, nil, nil)
+	if !errors.Is(err, ErrInvalidFormat) {
+		t.Errorf("hole: err = %v, want invalid format", err)
 	}
 }

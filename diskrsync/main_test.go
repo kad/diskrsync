@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dop251/diskrsync"
+	"github.com/dop251/spgz"
 )
 
 // shortSource announces 8192 bytes but cannot read any of them.
@@ -28,24 +29,33 @@ func (shortSource) Start(r io.Reader, w io.WriteCloser, errChan chan error, _, _
 	return nil
 }
 
+// fullTarget takes 1 MiB and then fails, as a full disk does. It does not claim to be local, so
+// that nothing but the broken pipe can stop the source.
+type fullTarget struct{}
+
+func (fullTarget) IsLocal() bool { return false }
+
+func (fullTarget) Start(r io.Reader, w io.WriteCloser, errChan chan error, _, _ diskrsync.ProgressListener) error {
+	go func() {
+		_, _ = io.CopyN(io.Discard, r, 1<<20)
+		_ = w.Close()
+		errChan <- syscall.ENOSPC
+	}()
+	return nil
+}
+
 // The remote source keeps sending after the local target has failed: ssh must be stopped, and
 // the local error reported rather than the way ssh ended.
 func TestFailedPullStopsSSH(t *testing.T) {
-	if _, err := os.Stat("/dev/full"); err != nil {
-		t.Skip("needs /dev/full")
-	}
 	bin := t.TempDir()
-	// a header announcing 1<<56 bytes, then an endless stream
-	ssh := "#!/bin/sh\nprintf 'BSNC0002\\0\\0\\0\\0\\0\\0\\0\\001\\001'\nexec cat /dev/zero\n"
-	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(ssh), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\nexec cat /dev/zero\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 
-	opts := &options{noCompress: true}
 	done := make(chan error, 1)
 	go func() {
-		done <- transfer(createRemoteProc("h", "src", modeSource, opts), createLocalProc("/dev/full", modeTarget, opts), opts)
+		done <- transfer(createRemoteProc("h", "src", modeSource, &options{}), fullTarget{}, &options{})
 	}()
 	select {
 	case err := <-done:
@@ -97,5 +107,24 @@ func TestRootCause(t *testing.T) {
 		if got := rootCause(c.first, c.next); got != c.want {
 			t.Errorf("rootCause(%v, %v) = %v, want %v", c.first, c.next, got, c.want)
 		}
+	}
+}
+
+func TestDeviceTruncate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "device")
+	write(t, path, "0123456789")
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := deviceFile{spgz.NewSparseFileWithoutHolePunching(f)}
+	defer func() { _ = dev.Close() }()
+
+	if err := dev.Truncate(4); err != nil {
+		t.Fatalf("a device larger than the source must be accepted: %v", err)
+	}
+	checkFile(t, path, "0123456789")
+	if err := dev.Truncate(11); err == nil {
+		t.Fatal("a source larger than the device must be an error")
 	}
 }
