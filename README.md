@@ -39,6 +39,10 @@ GOOS=linux GOARCH=arm make build
 Usage examples
 ---
 
+A `:` marks a remote path only if no `/` comes before it, so write `./a:b` for a local file with a colon
+in its name (or `./:b` if it starts with one; an empty host is an error). Remote paths are passed to the remote shell literally, apart from a leading `~/` or `~user/`:
+variables and wildcards in them are not expanded.
+
 ```shell
 diskrsync /dev/vg00/lv_snap ruser@backuphost:/mnt/backup/disk
 ```

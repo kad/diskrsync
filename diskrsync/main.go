@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 
@@ -62,18 +63,35 @@ func usage() {
 	os.Exit(2)
 }
 
+// split separates [[user@]host:]path. As in rsync, a colon after a slash is part of a local path.
 func split(arg string) (host, path string) {
-	a := strings.SplitN(arg, ":", 2)
-	if len(a) == 2 {
-		host = a[0]
-		path = a[1]
-		if path == "" {
-			path = "./"
-		}
-	} else {
-		path = arg
+	h, p, found := strings.Cut(arg, ":")
+	if !found || h == "" || strings.Contains(h, "/") {
+		return "", arg
 	}
-	return
+	if p == "" {
+		p = "./"
+	}
+	return h, p
+}
+
+// plainPath matches names that no shell treats specially. They are left unquoted, because a remote
+// cmd.exe would take the quotes as part of the name.
+var plainPath = regexp.MustCompile(`^[A-Za-z0-9_./:-]+$`)
+
+var tildePrefix = regexp.MustCompile(`^~[A-Za-z0-9._-]*(/|$)`)
+
+// quotePath protects a path from the remote shell, leaving a leading ~/ or ~user/ to be expanded.
+func quotePath(p string) string {
+	if plainPath.MatchString(p) {
+		return p
+	}
+	prefix := tildePrefix.FindString(p)
+	rest := p[len(prefix):]
+	if rest == "" && prefix != "" {
+		return prefix
+	}
+	return prefix + "'" + strings.ReplaceAll(rest, "'", `'\''`) + "'"
 }
 
 func createProc(arg string, mode int, opts *options) proc {
@@ -141,20 +159,19 @@ func (p *remoteProc) pipeCopy(dst io.WriteCloser, src io.Reader) {
 }
 
 func (p *remoteProc) Start(cmdReader io.Reader, cmdWriter io.WriteCloser, errChan chan error, calcPl, syncPl diskrsync.ProgressListener) error {
+	if strings.HasPrefix(p.host, "-") {
+		return fmt.Errorf("invalid host %q", p.host)
+	}
 	cmd := exec.Command("ssh")
 	p.cmd = cmd
 	args := cmd.Args
 
-	if p.opts.sshFlags != "" {
-		flags := strings.Split(p.opts.sshFlags, " ")
-		args = append(args, flags...)
-	}
+	args = append(args, strings.Fields(p.opts.sshFlags)...)
 
-	var cmdPath string
-	if cp := p.opts.cmdPath; cp != "" {
-		cmdPath = cp
-	} else {
-		cmdPath = os.Args[0]
+	// an explicit --cmd-path is left as it is, so that it can be a command such as "sudo diskrsync"
+	cmdPath := p.opts.cmdPath
+	if cmdPath == "" {
+		cmdPath = quotePath(os.Args[0])
 	}
 	args = append(args, p.host, cmdPath)
 
@@ -163,11 +180,11 @@ func (p *remoteProc) Start(cmdReader io.Reader, cmdWriter io.WriteCloser, errCha
 	} else {
 		args = append(args, "--target")
 		if p.opts.noCompress {
-			args = append(args, " --no-compress")
+			args = append(args, "--no-compress")
 		}
 	}
 	if p.opts.verbose && calcPl == nil {
-		args = append(args, " --verbose")
+		args = append(args, "--verbose")
 	}
 	if calcPl == nil {
 		cmd.Stderr = os.Stderr
@@ -232,7 +249,11 @@ func (p *remoteProc) Start(cmdReader io.Reader, cmdWriter io.WriteCloser, errCha
 		}()
 	}
 
-	args = append(args, p.p)
+	// only when needed: sudoers and forced-command rules match the exact command
+	if strings.HasPrefix(p.p, "-") {
+		args = append(args, "--")
+	}
+	args = append(args, quotePath(p.p))
 	cmd.Args = args
 	cmd.Stdin = cmdReader
 
@@ -320,7 +341,7 @@ func doTarget(p string, cmdReader io.Reader, cmdWriter io.WriteCloser, opts *opt
 		if err != nil {
 			if !errors.Is(err, spgz.ErrInvalidFormat) {
 				if errors.Is(err, spgz.ErrPunchHoleNotSupported) {
-					err = fmt.Errorf("target does not support compression. Try with -no-compress option (error was '%v')", err)
+					err = fmt.Errorf("target does not support compression. Try with --no-compress option (error was '%v')", err)
 				}
 				_ = f.Close()
 				return err
@@ -397,11 +418,17 @@ func rootCause(first, next error) error {
 }
 
 func doCmd(opts *options) (err error) {
+	for _, arg := range flag.Args() {
+		if strings.HasPrefix(arg, ":") {
+			return fmt.Errorf("empty host in %q; write ./%s for a local file", arg, arg)
+		}
+	}
 	src := createProc(flag.Arg(0), modeSource, opts)
 
 	path := flag.Arg(1)
 	if _, p := split(path); strings.HasSuffix(p, "/") {
-		path += filepath.Base(flag.Arg(0))
+		_, srcPath := split(flag.Arg(0))
+		path += filepath.Base(srcPath)
 	}
 
 	dst := createProc(path, modeTarget, opts)
@@ -565,7 +592,7 @@ func main() {
 			}
 		}
 	} else {
-		if flag.Arg(0) == "" || flag.Arg(1) == "" {
+		if flag.NArg() != 2 || flag.Arg(0) == "" || flag.Arg(1) == "" {
 			usage()
 		}
 		err := doCmd(&opts)
