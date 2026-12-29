@@ -20,26 +20,20 @@ Size changes are also supported (both shrinks and expansions).
 
 Installation
 ---
-1. Install go. Version 1.16 is minimum required but the newer the better.
-If your distribution lacks the required version, check backports or updates (e.g. for [debian](https://packages.debian.org/search?keywords=golang) or [ubuntu](https://packages.ubuntu.com/search?keywords=golang))
-Alternatively, install [manually](https://golang.org/doc/install).
+1. Install Go 1.26 or newer (see [installation instructions](https://go.dev/doc/install)).
 
-2. Run the following commands:
+2. Build and install from a checkout of this repository:
 ```shell
-mkdir workspace
-cd workspace
-GOPATH=$(pwd) go install github.com/dop251/diskrsync/diskrsync@latest
-sudo cp -a bin/diskrsync /usr/local/bin
+make build
+sudo cp bin/diskrsync /usr/local/bin
 ```
 
 3. Make sure the binary is copied to the remote machine as well.
-If the remote machine has a different CPU or OS you may want to
-use [cross-compilation](https://dave.cheney.net/2015/08/22/cross-compilation-with-go-1-5).
-For example if you are want to build a binary for ARM:
+If the remote machine has a different CPU or OS, cross-compile for it:
 ```shell
-GOPATH=$(pwd) GOARCH=arm go install github.com/dop251/diskrsync/diskrsync@latest
-ls -l bin/linux_arm/diskrsync
+GOOS=linux GOARCH=arm make build
 ```
+`make snapshot` (requires [GoReleaser](https://goreleaser.com/)) builds archives for all release platforms into `dist/`.
 
 
 Usage examples
