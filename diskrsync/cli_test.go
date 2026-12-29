@@ -217,3 +217,10 @@ func TestVerboseStderrHeldOpen(t *testing.T) {
 	}
 	checkFile(t, filepath.Join(dir, "dst"), "data")
 }
+
+func TestVersion(t *testing.T) {
+	out, err := runCLI(t, t.TempDir(), fakeSSH, "--version")
+	if err != nil || !strings.HasPrefix(out, "diskrsync ") {
+		t.Fatalf("err = %v, output %q", err, out)
+	}
+}

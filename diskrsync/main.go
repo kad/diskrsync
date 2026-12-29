@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -593,6 +594,14 @@ func transfer(src, dst proc, opts *options) (err error) {
 	return
 }
 
+// version is the release tag or the Git revision that the Go toolchain stamped into the binary.
+func version() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		return info.Main.Version
+	}
+	return "unknown"
+}
+
 func main() {
 	// These flags are for the remote command mode, not to be used directly.
 	var sourceMode = flag.Bool("source", false, "Source mode")
@@ -610,7 +619,14 @@ func main() {
 	flag.BoolVar(&opts.noCompress, "no-compress", false, "Store target as a raw file")
 	flag.BoolVar(&opts.verbose, "verbose", false, "Print statistics, progress, and some debug info")
 
+	var showVersion = flag.Bool("version", false, "Print the version and exit")
+
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println("diskrsync", version())
+		return
+	}
 
 	if *sourceMode || *targetMode {
 		var calcPl, syncPl diskrsync.ProgressListener
