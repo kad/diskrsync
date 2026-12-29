@@ -865,7 +865,7 @@ func Target(writer spgz.SparseFile, size int64, cmdReader io.Reader, cmdWriter i
 
 			if cmd == cmdBlock {
 				var n int64
-				n, err = io.CopyN(writer, rd, DefTargetBlockSize)
+				n, err = copyN(writer, rd, DefTargetBlockSize)
 				pos += n
 
 				hole = false
@@ -918,6 +918,15 @@ func Target(writer spgz.SparseFile, size int64, cmdReader io.Reader, cmdWriter i
 	return
 }
 
+// copyN is io.CopyN that does not drop the error of a write which failed after taking the last byte.
+func copyN(dst io.Writer, src io.Reader, n int64) (int64, error) {
+	written, err := io.Copy(dst, io.LimitReader(src, n))
+	if err == nil && written < n {
+		err = io.EOF
+	}
+	return written, err
+}
+
 func (t *target) subtree(root *node, offset, size int64) (err error) {
 	_, err = t.cmdWriter.Write(root.sum)
 	if err != nil {
@@ -940,7 +949,7 @@ func (t *target) subtree(root *node, offset, size int64) (err error) {
 			}
 
 			if cmd == cmdNotEqual {
-				_, err = io.CopyN(t.writer, t.cmdReader, size)
+				_, err = copyN(t.writer, t.cmdReader, size)
 				if err != nil {
 					err = fmt.Errorf("while copying block data at %d: %w", offset, err)
 				}

@@ -8,8 +8,6 @@ github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSs
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/dop251/buse v1.2.0/go.mod h1:7e/aSLUZG3TDBshKkAhcHKvZy7x4NvE+yIGD/DJhGAY=
 github.com/dop251/nbd v1.0.1/go.mod h1:RsJYtrsjdGUcIVgYJ2euKMYnQmNbm0WkcdJClDfRX+Q=
-github.com/dop251/spgz v1.2.1 h1:PP6ddOiEAbkcyaIyJHPgaV7KhqPl+WaSva+Q8qjs4P8=
-github.com/dop251/spgz v1.2.1/go.mod h1:zzO4EQ3WmyZLN+w/8vXNE/mgtMeRNCrGIB8VvP+qsbs=
 github.com/mattn/go-runewidth v0.0.34 h1:/ycPEArDBhLjLY+ftw9LkAbJXvsBNDvDxKDDDHE6mOk=
 github.com/mattn/go-runewidth v0.0.34/go.mod h1:3qAiGCV4Koz/yuveO58qUefmUTRm8r0IGEXZ9jeHp/8=
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=

@@ -17,3 +17,5 @@ require (
 	github.com/vbauerster/cupwriter v0.0.6 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 )
+
+replace github.com/dop251/spgz => ./third_party/spgz
