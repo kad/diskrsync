@@ -136,7 +136,7 @@ func (s *memSparseFile) Bytes() []byte {
 func TestZero(t *testing.T) {
 	src := make([]byte, 1*1024*1024)
 	dst := make([]byte, 1*1024*1024)
-	for i := 0; i < len(src); i++ {
+	for i := range src {
 		src[i] = byte(i)
 	}
 
@@ -153,7 +153,7 @@ func TestRandomChange(t *testing.T) {
 	src := make([]byte, 2*1024*1024)
 	dst := make([]byte, 2*1024*1024)
 
-	for i := 0; i < len(src); i++ {
+	for i := range src {
 		src[i] = byte(rand.Int31n(256))
 	}
 
@@ -169,7 +169,7 @@ func TestRandomChange(t *testing.T) {
 func TestExpand(t *testing.T) {
 	dst := make([]byte, 2*1024*1024)
 
-	for i := 0; i < len(dst); i++ {
+	for i := range dst {
 		dst[i] = byte(rand.Int31n(256))
 	}
 
@@ -187,7 +187,7 @@ func TestExpand(t *testing.T) {
 func TestExpandWithZeros(t *testing.T) {
 	dst := make([]byte, 2*1024*1024)
 
-	for i := 0; i < len(dst); i++ {
+	for i := range dst {
 		dst[i] = byte(rand.Int31n(256))
 	}
 
@@ -201,7 +201,7 @@ func TestExpandWithZeros(t *testing.T) {
 func TestShrink(t *testing.T) {
 	dst := make([]byte, 2*1024*1024+333333)
 
-	for i := 0; i < len(dst); i++ {
+	for i := range dst {
 		dst[i] = byte(rand.Int31n(256))
 	}
 
@@ -216,7 +216,7 @@ func TestNoChange(t *testing.T) {
 	src := make([]byte, 2*1024*1024)
 	dst := make([]byte, 2*1024*1024)
 
-	for i := 0; i < len(src); i++ {
+	for i := range src {
 		src[i] = byte(rand.Int31n(256))
 	}
 
@@ -250,7 +250,7 @@ func TestCorruptCompressedBlock(t *testing.T) {
 	}
 	src := make([]byte, 2*1024*1024)
 
-	for i := 0; i < len(src); i++ {
+	for i := range src {
 		src[i] = 'x'
 	}
 
@@ -288,7 +288,7 @@ func TestCorruptLastCompressedBlock(t *testing.T) {
 	}
 	src := make([]byte, 2*1024*1024)
 
-	for i := 0; i < len(src); i++ {
+	for i := range src {
 		src[i] = 'x'
 	}
 
@@ -326,9 +326,9 @@ func TestRandomFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rand.Seed(1234567890)
+	rnd := rand.New(rand.NewSource(1234567890))
 	buf := make([]byte, 100*DefTargetBlockSize)
-	rand.Read(buf)
+	rnd.Read(buf)
 	_, err = sf.WriteAt(buf, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -342,7 +342,7 @@ func TestRandomFiles(t *testing.T) {
 		t.Fatalf("o: %d", o)
 	}
 
-	rand.Read(buf)
+	rnd.Read(buf)
 	_, err = srcFile.WriteAt(buf, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -370,6 +370,7 @@ func (f *testLoggingSparseFile) WriteAt(buf []byte, offset int64) (int, error) {
 }
 
 func TestBatchingWriter(t *testing.T) {
+	rnd := rand.New(rand.NewSource(1))
 	var sf memSparseFile
 	lsf := &testLoggingSparseFile{
 		SparseFile: &sf,
@@ -391,7 +392,7 @@ func TestBatchingWriter(t *testing.T) {
 
 	t.Run("large_chunk", func(t *testing.T) {
 		buf := make([]byte, 502)
-		rand.Read(buf)
+		rnd.Read(buf)
 		reset(t)
 		n, err := wr.Write(buf)
 		if err != nil {
@@ -417,7 +418,7 @@ func TestBatchingWriter(t *testing.T) {
 
 	t.Run("exact", func(t *testing.T) {
 		buf := make([]byte, 100)
-		rand.Read(buf)
+		rnd.Read(buf)
 		reset(t)
 		n, err := wr.Write(buf)
 		if err != nil {
@@ -442,7 +443,7 @@ func TestBatchingWriter(t *testing.T) {
 
 	t.Run("two_small", func(t *testing.T) {
 		buf := make([]byte, 100)
-		rand.Read(buf)
+		rnd.Read(buf)
 		reset(t)
 		n, err := wr.Write(buf[:50])
 		if err != nil {
@@ -476,7 +477,7 @@ func TestBatchingWriter(t *testing.T) {
 
 	t.Run("seek", func(t *testing.T) {
 		buf := make([]byte, 100)
-		rand.Read(buf)
+		rnd.Read(buf)
 		reset(t)
 		n, err := wr.Write(buf[:50])
 		if err != nil {
@@ -574,7 +575,7 @@ func TestFuzz(t *testing.T) {
 		copy(buf[offset:], blk)
 	}
 
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		t.Logf("Running file %d", i)
 		dice := rnd.Int31n(16)
 		var srcSize, dstSize int
@@ -706,7 +707,7 @@ func syncAndCheckEqual1(src io.ReadSeeker, dst spgz.SparseFile, t *testing.T) (s
 	if len(srcBytes) != len(dstBytes) {
 		t.Fatalf("Len not equal: %d, %d", len(srcBytes), len(dstBytes))
 	}
-	for i := 0; i < len(srcBytes); i++ {
+	for i := range srcBytes {
 		if srcBytes[i] != dstBytes[i] {
 			t.Fatalf("Data mismatch at %d: %d, %d", i, srcBytes[i], dstBytes[i])
 		}
@@ -722,7 +723,7 @@ func BenchmarkBlake2(b *testing.B) {
 	b.StopTimer()
 	h, _ := blake2b.New512(nil)
 	buf := make([]byte, 4096)
-	for i := 0; i < len(buf); i++ {
+	for i := range buf {
 		buf[i] = byte(i)
 	}
 
@@ -736,7 +737,7 @@ func BenchmarkBlake256(b *testing.B) {
 	b.StopTimer()
 	h, _ := blake2b.New256(nil)
 	buf := make([]byte, 4096)
-	for i := 0; i < len(buf); i++ {
+	for i := range buf {
 		buf[i] = byte(i)
 	}
 
@@ -751,7 +752,7 @@ func BenchmarkSHA1(b *testing.B) {
 	b.StopTimer()
 	h := sha1.New()
 	buf := make([]byte, 4096)
-	for i := 0; i < len(buf); i++ {
+	for i := range buf {
 		buf[i] = byte(i)
 	}
 
@@ -765,17 +766,17 @@ func BenchmarkSHA1(b *testing.B) {
 func BenchmarkSequential(b *testing.B) {
 	b.StopTimer()
 	hashes := make([]hash.Hash, 8)
-	for i := 0; i < len(hashes); i++ {
+	for i := range hashes {
 		hashes[i], _ = blake2b.New512(nil)
 	}
 	buf := make([]byte, 32768)
-	for i := 0; i < len(buf); i++ {
+	for i := range buf {
 		buf[i] = byte(i)
 	}
 
 	b.StartTimer()
 	for i := 0; i < b.N; i++ {
-		for j := 0; j < len(hashes); j++ {
+		for j := range hashes {
 			hashes[j].Write(buf)
 		}
 	}
@@ -784,11 +785,11 @@ func BenchmarkSequential(b *testing.B) {
 func BenchmarkParallel(b *testing.B) {
 	b.StopTimer()
 	hashes := make([]hash.Hash, 8)
-	for i := 0; i < len(hashes); i++ {
+	for i := range hashes {
 		hashes[i], _ = blake2b.New512(nil)
 	}
 	buf := make([]byte, 32768)
-	for i := 0; i < len(buf); i++ {
+	for i := range buf {
 		buf[i] = byte(i)
 	}
 
@@ -796,14 +797,14 @@ func BenchmarkParallel(b *testing.B) {
 
 	b.StartTimer()
 	for i := 0; i < b.N; i++ {
-		for j := 0; j < len(hashes); j++ {
+		for j := range hashes {
 			go func(idx int) {
 				hashes[idx].Write(buf)
 				ch <- 1
 			}(j)
 		}
 
-		for j := 0; j < len(hashes); j++ {
+		for range hashes {
 			<-ch
 		}
 

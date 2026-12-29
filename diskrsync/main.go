@@ -16,7 +16,7 @@ import (
 	"github.com/dop251/spgz"
 
 	flag "github.com/spf13/pflag"
-	"github.com/vbauerster/mpb/v7"
+	"github.com/vbauerster/mpb/v8"
 )
 
 const (
@@ -259,14 +259,14 @@ func doSource(p string, cmdReader io.Reader, cmdWriter io.WriteCloser, opts *opt
 		return err
 	}
 
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read-only, nothing to lose
 
 	var src io.ReadSeeker
 
 	// Try to open as an spgz file
 	sf, err := spgz.NewFromFile(f, os.O_RDONLY)
 	if err != nil {
-		if err != spgz.ErrInvalidFormat {
+		if !errors.Is(err, spgz.ErrInvalidFormat) {
 			return err
 		}
 		src = f
@@ -313,8 +313,8 @@ func doTarget(p string, cmdReader io.Reader, cmdWriter io.WriteCloser, opts *opt
 	} else if !opts.noCompress {
 		sf, err := spgz.NewFromFileSize(f, os.O_RDWR|os.O_CREATE, diskrsync.DefTargetBlockSize)
 		if err != nil {
-			if err != spgz.ErrInvalidFormat {
-				if err == spgz.ErrPunchHoleNotSupported {
+			if !errors.Is(err, spgz.ErrInvalidFormat) {
+				if errors.Is(err, spgz.ErrPunchHoleNotSupported) {
 					err = fmt.Errorf("target does not support compression. Try with -no-compress option (error was '%v')", err)
 				}
 				_ = f.Close()

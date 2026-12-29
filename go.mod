@@ -1,11 +1,19 @@
 module github.com/dop251/diskrsync
 
-go 1.16
+go 1.26.0
 
 require (
-	github.com/dop251/spgz v1.2.0
-	github.com/spf13/pflag v1.0.5
-	github.com/vbauerster/mpb/v7 v7.4.1
-	golang.org/x/crypto v0.0.0-20220312131142-6068a2e6cfdc
-	golang.org/x/sys v0.0.0-20220310020820-b874c991c1a5 // indirect
+	github.com/dop251/spgz v1.2.1
+	github.com/spf13/pflag v1.1.0
+	github.com/vbauerster/mpb/v8 v8.17.1
+	golang.org/x/crypto v0.62.0
+)
+
+require (
+	github.com/VividCortex/ewma v1.2.0 // indirect
+	github.com/acarl005/stripansi v0.0.0-20180116102854-5a71ef0e047d // indirect
+	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
+	github.com/mattn/go-runewidth v0.0.34 // indirect
+	github.com/vbauerster/cupwriter v0.0.6 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )

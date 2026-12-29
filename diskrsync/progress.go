@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/dop251/diskrsync"
-	"github.com/vbauerster/mpb/v7"
-	"github.com/vbauerster/mpb/v7/decor"
+	"github.com/vbauerster/mpb/v8"
+	"github.com/vbauerster/mpb/v8/decor"
 )
 
 type bufferedOut struct {
@@ -68,7 +68,7 @@ func (pb *calcProgressBar) Start(size int64) {
 		mpb.BarStyle().Rbound("|").Padding(" "),
 		mpb.BarPriority(1),
 		mpb.PrependDecorators(
-			decor.Name(pb.name, decor.WC{C: decor.DidentRight | decor.DextraSpace | decor.DSyncWidth}),
+			decor.Name(pb.name, decor.WC{C: decor.DindentRight | decor.DextraSpace | decor.DSyncWidth}),
 			decor.CountersKibiByte("% .2f / % .2f", decor.WCSyncSpace),
 		),
 		mpb.AppendDecorators(
@@ -76,16 +76,15 @@ func (pb *calcProgressBar) Start(size int64) {
 				decor.EwmaETA(decor.ET_STYLE_GO, 60, decor.WC{W: 4}), "done",
 			),
 			decor.Name(" ] "),
-			decor.EwmaSpeed(decor.UnitKiB, "% .2f", 60, decor.WCSyncSpace),
+			decor.EwmaSpeed(decor.SizeB1024(0), "% .2f", 60, decor.WCSyncSpace),
 		),
 	)
 	pb.lastUpdate = time.Now()
 }
 
 func (pb *calcProgressBar) Update(pos int64) {
-	pb.bar.SetCurrent(pos)
 	now := time.Now()
-	pb.bar.DecoratorEwmaUpdate(now.Sub(pb.lastUpdate))
+	pb.bar.EwmaSetCurrent(pos, now.Sub(pb.lastUpdate))
 	pb.lastUpdate = now
 }
 
@@ -107,7 +106,7 @@ func (pb *syncProgressBar) Start(size int64) {
 		mpb.BarStyle().Padding(" "),
 		mpb.BarPriority(2),
 		mpb.PrependDecorators(
-			decor.Name(name, decor.WC{C: decor.DidentRight | decor.DextraSpace | decor.DSyncWidth}),
+			decor.Name(name, decor.WC{C: decor.DindentRight | decor.DextraSpace | decor.DSyncWidth}),
 			decor.CountersKibiByte("% .2f / % .2f", decor.WCSyncSpace),
 		),
 		mpb.AppendDecorators(
@@ -131,7 +130,7 @@ type progressWriter struct {
 func (pw *progressWriter) Start(size int64) {
 	pw.size = size
 	pw.lastWrite = time.Now()
-	fmt.Fprintf(pw.w, "[Start %s]\nSize: %d\n", pw.name, size)
+	_, _ = fmt.Fprintf(pw.w, "[Start %s]\nSize: %d\n", pw.name, size)
 }
 
 func (pw *progressWriter) Update(pos int64) {
@@ -140,7 +139,7 @@ func (pw *progressWriter) Update(pos int64) {
 	}
 	now := time.Now()
 	if pos >= pw.size || now.Sub(pw.lastWrite) >= 250*time.Millisecond {
-		fmt.Fprintf(pw.w, "Update: %d\n", pos)
+		_, _ = fmt.Fprintf(pw.w, "Update: %d\n", pos)
 		pw.lastWrite = now
 	}
 }

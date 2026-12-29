@@ -339,7 +339,7 @@ func (t *tree) build(offset, length int64, order, level int) *node {
 	if level > 0 {
 		n.children = make([]*node, order)
 		b := offset
-		for i := 0; i < order; i++ {
+		for i := range order {
 			l := offset + (length * int64(i+1) / int64(order)) - b
 			child := t.build(b, l, order, level)
 			child.parent = n
@@ -547,13 +547,7 @@ func Source(reader io.ReadSeeker, size int64, cmdReader io.Reader, cmdWriter io.
 		return fmt.Errorf("could not read header: %w", err)
 	}
 
-	var commonSize int64
-
-	if remoteSize < size {
-		commonSize = remoteSize
-	} else {
-		commonSize = size
-	}
+	commonSize := min(remoteSize, size)
 
 	if commonSize > 0 {
 		s := source{
@@ -727,7 +721,7 @@ func (s *source) subtree(root *node, offset, size int64) (err error) {
 
 		b := offset
 		order := byte(len(root.children))
-		for i := byte(0); i < order; i++ {
+		for i := range order {
 			l := offset + (size * int64(i+1) / int64(order)) - b
 			err = s.subtree(root.children[i], b, l)
 			if err != nil {
@@ -755,14 +749,13 @@ type FixingSpgzFileWrapper struct {
 }
 
 func (rw *FixingSpgzFileWrapper) checkErr(err error) error {
-	var ce *spgz.ErrCorruptCompressedBlock
-	if errors.As(err, &ce) {
+	if ce, ok := errors.AsType[*spgz.ErrCorruptCompressedBlock](err); ok {
 		if ce.Size() == 0 {
-			return rw.SpgzFile.Truncate(ce.Offset())
+			return rw.Truncate(ce.Offset())
 		}
 
 		buf := make([]byte, ce.Size())
-		_, err = rw.SpgzFile.WriteAt(buf, ce.Offset())
+		_, err = rw.WriteAt(buf, ce.Offset())
 	}
 	return err
 }
@@ -806,10 +799,7 @@ func Target(writer spgz.SparseFile, size int64, cmdReader io.Reader, cmdWriter i
 		return
 	}
 
-	commonSize := size
-	if remoteSize < commonSize {
-		commonSize = remoteSize
-	}
+	commonSize := min(remoteSize, size)
 
 	if commonSize > 0 {
 		t := target{
@@ -960,7 +950,7 @@ func (t *target) subtree(root *node, offset, size int64) (err error) {
 		} else {
 			b := offset
 			order := byte(len(root.children))
-			for i := byte(0); i < order; i++ {
+			for i := range order {
 				l := offset + (size * int64(i+1) / int64(order)) - b
 				err = t.subtree(root.children[i], b, l)
 				if err != nil {
