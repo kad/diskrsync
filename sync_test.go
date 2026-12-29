@@ -810,3 +810,68 @@ func BenchmarkParallel(b *testing.B) {
 
 	}
 }
+
+// A source that ends early is the cause, not a consequence of the peer going away.
+func TestShortSourceIsNotEOF(t *testing.T) {
+	// an existing target takes the checksum path, an empty one the tail path
+	for name, dstSize := range map[string]int{"checksums": 1000, "tail": 0} {
+		t.Run(name, func(t *testing.T) {
+			srcReader, dstWriter := io.Pipe()
+			dstReader, srcWriter := io.Pipe()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_ = Target(&memSparseFile{data: make([]byte, dstSize)}, int64(dstSize), dstReader, dstWriter, false, false, nil, nil)
+				_ = dstWriter.Close()
+				_ = dstReader.Close()
+			}()
+			err := Source(bytes.NewReader(make([]byte, 500)), 1000, srcReader, srcWriter, false, false, nil, nil)
+			_ = srcWriter.Close()
+			_ = srcReader.Close()
+			<-done
+			if err == nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("err = %v, want a short file error that is not EOF", err)
+			}
+		})
+	}
+}
+
+func TestTargetRejectsUnknownCommand(t *testing.T) {
+	var in bytes.Buffer
+	if err := writeHeader(&in, 10); err != nil {
+		t.Fatal(err)
+	}
+	in.WriteByte(0xff)
+	err := Target(&memSparseFile{data: make([]byte, 10)}, 10, &in, io.Discard, false, false, nil, nil)
+	if !errors.Is(err, ErrInvalidFormat) {
+		t.Fatalf("err = %v, want invalid format", err)
+	}
+}
+
+func TestGrowingSource(t *testing.T) {
+	src := bytes.Repeat([]byte{'x'}, 1500) // 1000 bytes when the size was taken, grown since
+	srcReader, dstWriter := io.Pipe()
+	dstReader, srcWriter := io.Pipe()
+	go func() {
+		err := Source(bytes.NewReader(src), 1000, srcReader, srcWriter, false, false, nil, nil)
+		_ = srcWriter.CloseWithError(err)
+	}()
+	var dst memSparseFile
+	if err := Target(&dst, 0, dstReader, dstWriter, false, false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(dst.data, src[:1000]) {
+		t.Fatalf("got %d bytes, want the announced 1000", len(dst.data))
+	}
+}
+
+func TestTargetRejectsTruncatedStream(t *testing.T) {
+	var in bytes.Buffer
+	if err := writeHeader(&in, 1<<20); err != nil { // announce 1 MiB, send nothing
+		t.Fatal(err)
+	}
+	err := Target(&memSparseFile{}, 0, &in, io.Discard, false, false, nil, nil)
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("err = %v, want unexpected EOF", err)
+	}
+}

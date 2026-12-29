@@ -456,6 +456,7 @@ func (t *tree) calc(verbose bool, progressListener ProgressListener) error {
 	}()
 
 	workIdx := 0
+	var readErr error
 
 	if progressListener != nil {
 		progressListener.Start(t.size)
@@ -473,7 +474,9 @@ func (t *tree) calc(verbose bool, progressListener ProgressListener) error {
 		b := wi.buf[:n.size]
 		r, err := io.ReadFull(reader, b)
 		if err != nil {
-			return fmt.Errorf("in calc at %d (expected %d, read %d): %w", rr, len(b), r, err)
+			readErr = fmt.Errorf("in calc at %d (expected %d, read %d): %w", rr, len(b), r, shortRead(err))
+			wi.avail <- struct{}{}
+			break
 		}
 		rr += int64(r)
 		if progressListener != nil {
@@ -505,11 +508,23 @@ func (t *tree) calc(verbose bool, progressListener ProgressListener) error {
 	workItems[workIdx].n = nil
 	workItems[workIdx].hashReady <- struct{}{}
 
+	if readErr != nil {
+		return readErr
+	}
+
 	if rr < t.size {
 		return fmt.Errorf("read less data (%d) than expected (%d)", rr, t.size)
 	}
 
 	return nil
+}
+
+// shortRead keeps a file that ends early from passing for the peer going away (io.EOF).
+func shortRead(err error) error {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("file is shorter than expected (%v)", err)
+	}
+	return err
 }
 
 func readHeader(reader io.Reader) (size int64, err error) {
@@ -595,10 +610,13 @@ func Source(reader io.ReadSeeker, size int64, cmdReader io.Reader, cmdWriter io.
 		buf := make([]byte, DefTargetBlockSize)
 		bw := bufio.NewWriterSize(cmdWriter, DefTargetBlockSize*2)
 
+		// the source may have grown since its size was announced
+		tail := io.LimitReader(reader, size-commonSize)
+
 		for {
 			var r int
 			var stop bool
-			r, err = io.ReadFull(reader, buf)
+			r, err = io.ReadFull(tail, buf)
 			if err != nil {
 				if err == io.EOF {
 					break
@@ -661,6 +679,9 @@ func Source(reader io.ReadSeeker, size int64, cmdReader io.Reader, cmdWriter io.
 			}
 		}
 		err = bw.Flush()
+		if err == nil && curPos < size {
+			err = fmt.Errorf("source ends at %d of %d bytes: file is shorter than expected", curPos, size)
+		}
 	}
 
 	return
@@ -697,7 +718,7 @@ func (s *source) subtree(root *node, offset, size int64) (err error) {
 		buf := s.buffer(size)
 		_, err = io.ReadFull(s.reader, buf)
 		if err != nil {
-			return fmt.Errorf("source read failed at %d: %w", offset, err)
+			return fmt.Errorf("source read failed at %d: %w", offset, shortRead(err))
 		}
 
 		if spgz.IsBlockZero(buf) {
@@ -902,6 +923,10 @@ func Target(writer spgz.SparseFile, size int64, cmdReader io.Reader, cmdWriter i
 			}
 		}
 
+		if pos != remoteSize {
+			return fmt.Errorf("target: stream ended at %d of %d bytes: %w", pos, remoteSize, io.ErrUnexpectedEOF)
+		}
+
 		if hole {
 			if f, ok := writer.(spgz.Truncatable); ok {
 				err = f.Truncate(remoteSize)
@@ -968,6 +993,8 @@ func (t *target) subtree(root *node, offset, size int64) (err error) {
 				b += l
 			}
 		}
+	} else if cmd != cmdEqual {
+		err = fmt.Errorf("target: command %d at %d: %w", cmd, offset, ErrInvalidFormat)
 	}
 
 	return
