@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/dop251/diskrsync"
 	"github.com/dop251/spgz"
@@ -127,7 +128,11 @@ func (p *localProc) run(cmdReader io.Reader, cmdWriter io.WriteCloser, errChan c
 func (p *remoteProc) pipeCopy(dst io.WriteCloser, src io.Reader) {
 	_, err := io.Copy(dst, src)
 	if err != nil {
-		log.Printf("pipe copy failed: %v", err)
+		if !errors.Is(err, io.ErrClosedPipe) {
+			log.Printf("pipe copy failed: %v", err)
+		}
+		// the local side is gone: stop ssh, the remote may otherwise send the rest of the disk
+		_ = p.cmd.Process.Kill()
 	}
 	err = dst.Close()
 	if err != nil {
@@ -349,12 +354,46 @@ func doTarget(p string, cmdReader io.Reader, cmdWriter io.WriteCloser, opts *opt
 	}
 
 	err = diskrsync.Target(w, size, cmdReader, cmdWriter, useReadBuffer, opts.verbose, calcPl, syncPl)
+	if err == nil {
+		// success must mean the data is on disk; EINVAL means the file cannot be synced
+		if err = w.Sync(); errors.Is(err, syscall.EINVAL) {
+			err = nil
+		}
+	}
 	cerr := cmdWriter.Close()
 	if err == nil {
 		err = cerr
 	}
 
 	return
+}
+
+// rank orders errors by how much they say about the cause: an error that only follows from the
+// other side going away, then the exit status of ssh, then anything else.
+func rank(err error) int {
+	var exit *exec.ExitError
+	if _, ok := errors.AsType[*spgz.ErrCorruptCompressedBlock](err); ok {
+		return 3 // the cause for certain, although it also wraps io.ErrUnexpectedEOF
+	}
+	switch {
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.ErrClosedPipe):
+		return 0
+	case errors.As(err, &exit):
+		return 1
+	}
+	return 2
+}
+
+// rootCause picks the error to report: the first of the highest rank. Two exit statuses say
+// nothing about which side was first to fail, so both are named.
+func rootCause(first, next error) error {
+	if first == nil || rank(next) > rank(first) {
+		return next
+	}
+	if rank(first) == 1 && rank(next) == 1 {
+		return fmt.Errorf("%w; %w", first, next)
+	}
+	return first
 }
 
 func doCmd(opts *options) (err error) {
@@ -367,6 +406,11 @@ func doCmd(opts *options) (err error) {
 
 	dst := createProc(path, modeTarget, opts)
 
+	return transfer(src, dst, opts)
+}
+
+// transfer connects src and dst with a pair of pipes and waits for the sync to finish.
+func transfer(src, dst proc, opts *options) (err error) {
 	srcErrChan := make(chan error, 1)
 	dstErrChan := make(chan error, 1)
 
@@ -418,25 +462,44 @@ func doCmd(opts *options) (err error) {
 		return fmt.Errorf("could not start target: %w", err)
 	}
 
-L:
+	// The other side may run for hours more, so show a cause as soon as it is known.
+	report := func(e error) {
+		msg := fmt.Sprintf("%v (waiting for the other side to finish)\n", e)
+		if p != nil {
+			_, _ = p.Write([]byte(msg)) // above the progress bars
+		} else {
+			log.Print(msg)
+		}
+	}
+
+	// Wait for both sides: the target still has to flush when the source fails. A finished side
+	// no longer reads, so close its pipe to unblock the other one.
 	for srcErrChan != nil || dstErrChan != nil {
 		select {
 		case dstErr := <-dstErrChan:
-			if dstErr != nil {
-				if !errors.Is(dstErr, io.EOF) {
-					err = fmt.Errorf("target error: %w", dstErr)
-					break L
-				}
-			}
+			_ = dstReader.Close()
 			dstErrChan = nil
-		case srcErr := <-srcErrChan:
-			if srcErr != nil {
-				if !errors.Is(srcErr, io.EOF) {
-					err = fmt.Errorf("source error: %w", srcErr)
-					break L
+			if dstErr != nil {
+				dstErr = fmt.Errorf("target error: %w", dstErr)
+				err = rootCause(err, dstErr)
+				if srcErrChan != nil && rank(dstErr) > 1 {
+					report(dstErr)
+					// a remote source has nothing to flush
+					if remote, ok := src.(*remoteProc); ok && dst.IsLocal() {
+						_ = remote.cmd.Process.Kill()
+					}
 				}
 			}
+		case srcErr := <-srcErrChan:
+			_ = srcReader.Close()
 			srcErrChan = nil
+			if srcErr != nil {
+				srcErr = fmt.Errorf("source error: %w", srcErr)
+				err = rootCause(err, srcErr)
+				if dstErrChan != nil && rank(srcErr) > 1 {
+					report(srcErr)
+				}
+			}
 		}
 	}
 

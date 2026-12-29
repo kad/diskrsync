@@ -521,7 +521,7 @@ func (t *tree) calc(verbose bool, progressListener ProgressListener) error {
 
 // shortRead keeps a file that ends early from passing for the peer going away (io.EOF).
 func shortRead(err error) error {
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+	if err == io.EOF || err == io.ErrUnexpectedEOF { // only the bare ones: others say more
 		return fmt.Errorf("file is shorter than expected (%v)", err)
 	}
 	return err
@@ -804,7 +804,7 @@ func (rw *FixingSpgzFileWrapper) Seek(offset int64, whence int) (int64, error) {
 
 func Target(writer spgz.SparseFile, size int64, cmdReader io.Reader, cmdWriter io.Writer, useReadBuffer bool, verbose bool, calcPl, syncPl ProgressListener) (err error) {
 
-	ch := make(chan error)
+	ch := make(chan error, 1) // nobody receives if reading the peer's header fails
 	go func() {
 		ch <- writeHeader(cmdWriter, size)
 	}()
